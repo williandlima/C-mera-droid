@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Security Cam</string>
+    <string name="subtitle">Transforma este celular numa câmera de segurança</string>
+
+    <string name="label_username">Usuário</string>
+    <string name="label_password">Senha</string>
+    <string name="label_port">Porta</string>
+
+    <string name="action_start">Iniciar câmera</string>
+    <string name="action_stop">Parar câmera</string>
+
+    <string name="battery_hint">Dica: em Configurações → Bateria → Otimização de bateria, escolha
+        \"Não otimizar\" para o Security Cam. Sem isso o Android pode encerrar o serviço em
+        segundo plano.</string>
+
+    <string name="status_stopped">Câmera parada.</string>
+    <string name="status_running">Câmera ativa. Acesse pelo navegador em:\nhttp://%1$s:%2$d</string>
+    <string name="status_running_no_ip">Câmera ativa na porta %1$d, mas não foi possível
+        detectar o IP local. Verifique se o Wi-Fi está conectado.</string>
+
+    <string name="error_fill_fields">Preencha usuário, senha e porta antes de iniciar</string>
+    <string name="error_invalid_port">Porta inválida</string>
+    <string name="error_permissions_required">Conceda as permissões de câmera, microfone e
+        notificações para iniciar</string>
+
+    <string name="notification_channel_name">Security Cam</string>
+    <string name="notification_channel_description">Notificação persistente enquanto a câmera de
+        segurança está ativa</string>
+    <string name="notification_title">Security Cam ativo</string>
+    <string name="notification_text">Transmitindo e monitorando movimento</string>
+</resources>
