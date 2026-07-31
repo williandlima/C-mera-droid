@@ -1,9 +1,7 @@
 package com.willian.securitycam
 
 import android.Manifest
-import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -18,15 +16,14 @@ import java.util.Collections
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        private const val PREFS_NAME = "securitycam_prefs"
-        private const val KEY_USERNAME = "username"
-        private const val KEY_PASSWORD = "password"
-        private const val KEY_PORT = "port"
-        private const val DEFAULT_PORT = 8090
+        private const val MOTION_THRESHOLD_MIN = 1.0
+        private const val MOTION_THRESHOLD_MAX = 50.0
+        private const val JPEG_QUALITY_MIN = 30
+        private const val JPEG_QUALITY_MAX = 95
     }
 
     private lateinit var binding: ActivityMainBinding
-    private lateinit var prefs: SharedPreferences
+    private lateinit var configStore: SecurityCamPrefs
 
     private val requiredPermissions: Array<String>
         get() = buildList {
@@ -51,7 +48,7 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        configStore = SecurityCamPrefs.getInstance(this)
         restoreSavedConfig()
 
         binding.startStopButton.setOnClickListener {
@@ -71,17 +68,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun restoreSavedConfig() {
-        binding.usernameInput.setText(prefs.getString(KEY_USERNAME, ""))
-        binding.passwordInput.setText(prefs.getString(KEY_PASSWORD, ""))
-        binding.portInput.setText(prefs.getInt(KEY_PORT, DEFAULT_PORT).toString())
+        val config = configStore.loadConfig()
+        binding.usernameInput.setText(config.username)
+        binding.passwordInput.setText(config.password)
+        binding.portInput.setText(config.port.toString())
+        binding.motionThresholdInput.setText(formatThreshold(config.motionThreshold))
+        binding.jpegQualityInput.setText(config.jpegQuality.toString())
+        if (config.videoQuality == "HD") {
+            binding.qualityHdOption.isChecked = true
+        } else {
+            binding.qualitySdOption.isChecked = true
+        }
     }
 
     private fun onStartRequested() {
         val username = binding.usernameInput.text?.toString().orEmpty().trim()
         val password = binding.passwordInput.text?.toString().orEmpty()
         val portText = binding.portInput.text?.toString().orEmpty().trim()
+        val motionThresholdText = binding.motionThresholdInput.text?.toString().orEmpty().trim()
+        val jpegQualityText = binding.jpegQualityInput.text?.toString().orEmpty().trim()
 
-        if (username.isEmpty() || password.isEmpty() || portText.isEmpty()) {
+        if (username.isEmpty() || password.isEmpty() || portText.isEmpty() ||
+            motionThresholdText.isEmpty() || jpegQualityText.isEmpty()
+        ) {
             Toast.makeText(this, R.string.error_fill_fields, Toast.LENGTH_SHORT).show()
             return
         }
@@ -92,11 +101,33 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        prefs.edit()
-            .putString(KEY_USERNAME, username)
-            .putString(KEY_PASSWORD, password)
-            .putInt(KEY_PORT, port)
-            .apply()
+        val motionThreshold = motionThresholdText.toDoubleOrNull()
+        if (motionThreshold == null || motionThreshold < MOTION_THRESHOLD_MIN ||
+            motionThreshold > MOTION_THRESHOLD_MAX
+        ) {
+            Toast.makeText(this, R.string.error_invalid_motion_threshold, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val jpegQuality = jpegQualityText.toIntOrNull()
+        if (jpegQuality == null || jpegQuality < JPEG_QUALITY_MIN || jpegQuality > JPEG_QUALITY_MAX) {
+            Toast.makeText(this, R.string.error_invalid_jpeg_quality, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val videoQuality = if (binding.qualityHdOption.isChecked) "HD" else "SD"
+
+        configStore.saveConfig(
+            SecurityCamPrefs.Config(
+                username = username,
+                password = password,
+                port = port,
+                motionThreshold = motionThreshold,
+                jpegQuality = jpegQuality,
+                videoQuality = videoQuality
+            )
+        )
+        configStore.setWasRunning(true)
 
         if (hasAllPermissions()) {
             startCameraService()
@@ -110,20 +141,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startCameraService() {
-        val username = prefs.getString(KEY_USERNAME, "").orEmpty()
-        val password = prefs.getString(KEY_PASSWORD, "").orEmpty()
-        val port = prefs.getInt(KEY_PORT, DEFAULT_PORT)
-
-        val intent = Intent(this, CameraStreamService::class.java).apply {
-            putExtra(CameraStreamService.EXTRA_USERNAME, username)
-            putExtra(CameraStreamService.EXTRA_PASSWORD, password)
-            putExtra(CameraStreamService.EXTRA_PORT, port)
-        }
-        ContextCompat.startForegroundService(this, intent)
+        ContextCompat.startForegroundService(this, Intent(this, CameraStreamService::class.java))
         updateUiState()
     }
 
     private fun stopCameraService() {
+        configStore.setWasRunning(false)
         stopService(Intent(this, CameraStreamService::class.java))
         updateUiState()
     }
@@ -134,18 +157,24 @@ class MainActivity : AppCompatActivity() {
             if (running) R.string.action_stop else R.string.action_start
         )
 
-        binding.statusText.text = if (running) {
-            val port = prefs.getInt(KEY_PORT, DEFAULT_PORT)
-            val ip = localIpAddress()
-            if (ip != null) {
-                getString(R.string.status_running, ip, port)
-            } else {
-                getString(R.string.status_running_no_ip, port)
+        val serverError = CameraStreamService.lastServerError
+        binding.statusText.text = when {
+            running && serverError != null -> getString(R.string.status_server_error, serverError)
+            running -> {
+                val port = configStore.loadConfig().port
+                val ip = localIpAddress()
+                if (ip != null) {
+                    getString(R.string.status_running, ip, port)
+                } else {
+                    getString(R.string.status_running_no_ip, port)
+                }
             }
-        } else {
-            getString(R.string.status_stopped)
+            else -> getString(R.string.status_stopped)
         }
     }
+
+    private fun formatThreshold(value: Double): String =
+        if (value == value.toLong().toDouble()) value.toLong().toString() else value.toString()
 
     private fun localIpAddress(): String? {
         return try {

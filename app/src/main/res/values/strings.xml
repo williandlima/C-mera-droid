@@ -6,6 +6,11 @@
     <string name="label_username">Usuário</string>
     <string name="label_password">Senha</string>
     <string name="label_port">Porta</string>
+    <string name="label_video_quality">Qualidade de vídeo</string>
+    <string name="radio_quality_sd">SD (recomendado)</string>
+    <string name="radio_quality_hd">HD</string>
+    <string name="label_motion_threshold">Sensibilidade de movimento (1–50, padrão 6)</string>
+    <string name="label_jpeg_quality">Qualidade do stream (30–95, padrão 70)</string>
 
     <string name="action_start">Iniciar câmera</string>
     <string name="action_stop">Parar câmera</string>
@@ -18,9 +23,12 @@
     <string name="status_running">Câmera ativa. Acesse pelo navegador em:\nhttp://%1$s:%2$d</string>
     <string name="status_running_no_ip">Câmera ativa na porta %1$d, mas não foi possível
         detectar o IP local. Verifique se o Wi-Fi está conectado.</string>
+    <string name="status_server_error">Câmera ativa, mas o servidor não conseguiu iniciar: %1$s</string>
 
-    <string name="error_fill_fields">Preencha usuário, senha e porta antes de iniciar</string>
+    <string name="error_fill_fields">Preencha todos os campos antes de iniciar</string>
     <string name="error_invalid_port">Porta inválida</string>
+    <string name="error_invalid_motion_threshold">Sensibilidade de movimento deve estar entre 1 e 50</string>
+    <string name="error_invalid_jpeg_quality">Qualidade do stream deve estar entre 30 e 95</string>
     <string name="error_permissions_required">Conceda as permissões de câmera, microfone e
         notificações para iniciar</string>
 

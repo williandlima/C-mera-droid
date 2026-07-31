@@ -59,29 +59,28 @@ class CameraStreamService : LifecycleService() {
         private const val NOTIFICATION_CHANNEL_ID = "security_cam_channel"
         private const val NOTIFICATION_ID = 1001
 
-        const val EXTRA_USERNAME = "extra_username"
-        const val EXTRA_PASSWORD = "extra_password"
-        const val EXTRA_PORT = "extra_port"
-
-        private const val JPEG_QUALITY = 70
-        private const val MOTION_THRESHOLD = 6.0
         private const val RECORDING_DURATION_MS = 15_000L
         private const val MOTION_COOLDOWN_MS = 5_000L
 
         @Volatile
         var isRunning: Boolean = false
             private set
+
+        @Volatile
+        var lastServerError: String? = null
+            private set
     }
 
     private lateinit var cameraExecutor: ExecutorService
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private lateinit var activeConfig: SecurityCamPrefs.Config
+    private lateinit var motionDetector: MotionDetector
+
     private var cameraProvider: ProcessCameraProvider? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var activeRecording: Recording? = null
     @Volatile private var isRecording = false
-    private var lastMotionAt = 0L
-    private var lastLuminance: Double? = null
 
     private var httpServer: MjpegHttpServer? = null
     private val frameHolder = FrameHolder()
@@ -97,14 +96,21 @@ class CameraStreamService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
 
-        val username = intent?.getStringExtra(EXTRA_USERNAME).orEmpty()
-        val password = intent?.getStringExtra(EXTRA_PASSWORD).orEmpty()
-        val port = intent?.getIntExtra(EXTRA_PORT, 8090) ?: 8090
+        val prefs = SecurityCamPrefs.getInstance(this)
+        if (!prefs.hasValidCredentials()) {
+            Log.e(TAG, "Sem credenciais configuradas, encerrando serviço")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        activeConfig = prefs.loadConfig()
+        motionDetector = MotionDetector(activeConfig.motionThreshold, MOTION_COOLDOWN_MS)
 
         startForegroundWithNotification()
         acquireWakeLock()
-        startHttpServer(port, username, password)
+        startHttpServer(activeConfig.port, activeConfig.username, activeConfig.password)
         startCamera()
+        cameraExecutor.execute { ClipRetentionManager(contentResolver).enforceRetention() }
 
         isRunning = true
         return START_STICKY
@@ -168,7 +174,7 @@ class CameraStreamService : LifecycleService() {
             "SecurityCam::CameraWakeLock"
         ).apply {
             setReferenceCounted(false)
-            acquire(12 * 60 * 60 * 1000L)
+            acquire()
         }
     }
 
@@ -186,8 +192,11 @@ class CameraStreamService : LifecycleService() {
             httpServer = MjpegHttpServer(port, username, password, frameHolder).apply {
                 start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             }
+            lastServerError = null
         } catch (e: IOException) {
-            Log.e(TAG, "Não foi possível iniciar o servidor HTTP na porta $port", e)
+            val message = "Não foi possível iniciar o servidor HTTP na porta $port"
+            Log.e(TAG, message, e)
+            lastServerError = message
         }
     }
 
@@ -212,8 +221,9 @@ class CameraStreamService : LifecycleService() {
                 it.setAnalyzer(cameraExecutor) { imageProxy -> analyzeFrame(imageProxy) }
             }
 
+        val quality = if (activeConfig.videoQuality == "HD") Quality.HD else Quality.SD
         val recorder = Recorder.Builder()
-            .setQualitySelector(QualitySelector.from(Quality.SD))
+            .setQualitySelector(QualitySelector.from(quality))
             .build()
         val newVideoCapture = VideoCapture.withOutput(recorder)
 
@@ -239,10 +249,12 @@ class CameraStreamService : LifecycleService() {
                 imageProxy.width,
                 imageProxy.height,
                 imageProxy.imageInfo.rotationDegrees,
-                JPEG_QUALITY
+                activeConfig.jpegQuality
             )
             frameHolder.updateFrame(jpeg)
-            handleMotionDetection(luminance)
+            if (motionDetector.onNewLuminance(luminance, isRecording)) {
+                mainHandler.post { startRecordingClip() }
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Erro ao processar frame", e)
         } finally {
@@ -250,22 +262,7 @@ class CameraStreamService : LifecycleService() {
         }
     }
 
-    // ---------- Detecção de movimento ----------
-
-    private fun handleMotionDetection(luminance: Double) {
-        val previous = lastLuminance
-        lastLuminance = luminance
-        if (previous == null) return
-
-        val diff = kotlin.math.abs(luminance - previous)
-        if (diff <= MOTION_THRESHOLD) return
-
-        val now = System.currentTimeMillis()
-        if (isRecording || now - lastMotionAt < MOTION_COOLDOWN_MS) return
-
-        lastMotionAt = now
-        mainHandler.post { startRecordingClip() }
-    }
+    // ---------- Gravação de clipes ----------
 
     private fun startRecordingClip() {
         val capture = videoCapture ?: return
@@ -304,6 +301,7 @@ class CameraStreamService : LifecycleService() {
                     Log.e(TAG, "Erro ao finalizar gravação: ${event.error}")
                 } else {
                     Log.i(TAG, "Clipe de movimento salvo: ${event.outputResults.outputUri}")
+                    cameraExecutor.execute { ClipRetentionManager(contentResolver).enforceRetention() }
                 }
             }
         }

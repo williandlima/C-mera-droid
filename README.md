@@ -7,11 +7,18 @@ automaticamente um clipe local quando detecta movimento.
 ## O que o app faz
 - Câmera traseira captura frames continuamente (CameraX `ImageAnalysis`)
 - Serve stream MJPEG em `http://<ip-do-celular>:<porta>/video`, protegido por
-  HTTP Basic Auth (usuário/senha configurados na tela do app)
+  HTTP Basic Auth (usuário/senha configurados na tela do app, guardados
+  criptografados no aparelho) com limite de tentativas de login e de
+  visualizadores simultâneos
 - Detecta movimento comparando a luminância média entre frames; ao detectar,
-  grava um clipe de 15s em `Filmes/SecurityCam` via `MediaStore`
+  grava um clipe de 15s em `Filmes/SecurityCam` via `MediaStore`, com limpeza
+  automática de clipes antigos (mais de 14 dias ou além de 200 clipes)
 - Roda como **Foreground Service** com wake lock, para não ser encerrado pelo
   Android quando a tela apaga ou o app vai para segundo plano
+- Reinicia sozinho a câmera depois que o celular reinicia (se já tinha sido
+  iniciada antes e não foi parada manualmente)
+- Sensibilidade de movimento, qualidade do stream (JPEG) e qualidade de vídeo
+  (SD/HD) são ajustáveis direto na tela do app
 
 ## Como abrir e compilar
 
@@ -28,11 +35,13 @@ automaticamente um clipe local quando detecta movimento.
 ## Primeira execução no celular-câmera
 
 1. Abra o app, conceda as permissões de Câmera, Microfone e Notificações
-2. Preencha usuário, senha e porta (padrão 8090)
+2. Preencha usuário, senha, porta (padrão 8090), sensibilidade de movimento
+   (padrão 6), qualidade do stream (padrão 70) e escolha SD ou HD
 3. Toque em **"Iniciar câmera"**
 4. Vá em **Configurações → Bateria → Otimização de bateria → Security Cam →
    Não otimizar** (essencial, senão o Android mata o serviço em segundo plano)
-5. Deixe o celular sempre no carregador
+5. Deixe o celular sempre no carregador — se ele reiniciar (queda de energia,
+   atualização do sistema), a câmera volta a funcionar sozinha
 
 ## Acesso local (na mesma rede Wi-Fi)
 
@@ -84,15 +93,28 @@ app/src/main/java/com/willian/securitycam/
 ├── MainActivity.kt          — tela de configuração e start/stop
 ├── CameraStreamService.kt   — captura de câmera, detecção de movimento, gravação
 ├── MjpegHttpServer.kt       — servidor HTTP (NanoHTTPD), auth e stream MJPEG
-└── FrameHolder.kt           — buffer thread-safe do frame mais recente
+├── FrameHolder.kt           — buffer thread-safe do frame mais recente
+├── SecurityCamPrefs.kt      — configuração criptografada (única fonte de verdade)
+├── BootReceiver.kt          — reinicia a câmera automaticamente após reboot
+├── ClipRetentionManager.kt  — apaga clipes antigos/em excesso automaticamente
+├── MotionDetector.kt        — lógica de detecção de movimento (testada)
+├── CredentialMatcher.kt     — comparação de senha em tempo constante
+└── LoginRateLimiter.kt      — bloqueio temporário após várias tentativas de login
 ```
 
-## Ajustes que você provavelmente vai querer fazer
+Testes unitários em `app/src/test/java/com/willian/securitycam/` cobrem
+`MotionDetector`, `CredentialMatcher` e `LoginRateLimiter`. Um workflow de
+GitHub Actions (`.github/workflows/android-build.yml`) compila o app e roda
+os testes a cada push/PR.
 
-- `MOTION_THRESHOLD` em `CameraStreamService.kt` — sensibilidade da detecção
-  de movimento (menor = mais sensível, mais falsos positivos)
-- `RECORDING_DURATION_MS` — duração de cada clipe gravado
-- `Quality.SD` em `bindCamera()` — trocar para `Quality.HD` se o celular
-  aguentar (mais consumo de CPU/bateria)
-- Qualidade do JPEG do stream (`compressToJpeg(..., 70, ...)` em
-  `CameraStreamService.kt`) — baixe para 40-50 se a rede remota for lenta
+## Ajustes que ainda exigem editar o código
+
+- `RECORDING_DURATION_MS` em `CameraStreamService.kt` — duração de cada
+  clipe gravado (padrão 15s)
+- `maxAgeDays`/`maxClipCount` em `ClipRetentionManager.kt` — por quanto tempo
+  e quantos clipes manter (padrão 14 dias / 200 clipes)
+- `maxAttempts`/`windowMs`/`lockoutMs` em `LoginRateLimiter` — regras do
+  bloqueio contra força bruta no login
+
+Sensibilidade de movimento, qualidade do stream e qualidade de vídeo (SD/HD)
+já são ajustáveis direto na tela do app, sem precisar editar código.

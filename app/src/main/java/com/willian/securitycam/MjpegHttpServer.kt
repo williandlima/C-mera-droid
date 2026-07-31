@@ -5,6 +5,7 @@ import fi.iki.elonen.NanoHTTPD
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Servidor HTTP que serve:
@@ -24,10 +25,25 @@ class MjpegHttpServer(
     companion object {
         private const val BOUNDARY = "securitycamboundary"
         private const val PIPE_BUFFER_SIZE = 1 * 1024 * 1024
+        private const val MAX_CONCURRENT_VIEWERS = 3
     }
 
+    private val rateLimiter = LoginRateLimiter()
+    private val activeViewers = AtomicInteger(0)
+
     override fun serve(session: IHTTPSession): Response {
+        val clientIp = session.remoteIpAddress ?: "unknown"
+
+        if (rateLimiter.isLocked(clientIp)) {
+            return newFixedLengthResponse(
+                Response.Status.TOO_MANY_REQUESTS,
+                MIME_PLAINTEXT,
+                "Muitas tentativas. Tente novamente em instantes."
+            )
+        }
+
         if (!isAuthorized(session)) {
+            rateLimiter.recordFailure(clientIp)
             val response = newFixedLengthResponse(
                 Response.Status.UNAUTHORIZED,
                 MIME_PLAINTEXT,
@@ -36,6 +52,7 @@ class MjpegHttpServer(
             response.addHeader("WWW-Authenticate", "Basic realm=\"Security Cam\"")
             return response
         }
+        rateLimiter.recordSuccess(clientIp)
 
         return when (session.uri) {
             "/video" -> serveMjpegStream()
@@ -44,7 +61,6 @@ class MjpegHttpServer(
     }
 
     private fun isAuthorized(session: IHTTPSession): Boolean {
-        if (username.isEmpty() || password.isEmpty()) return false
         val header = session.headers["authorization"] ?: return false
         if (!header.startsWith("Basic ", ignoreCase = true)) return false
 
@@ -59,7 +75,7 @@ class MjpegHttpServer(
 
         val user = decoded.substring(0, separatorIndex)
         val pass = decoded.substring(separatorIndex + 1)
-        return user == username && pass == password
+        return CredentialMatcher.matches(user, pass, username, password)
     }
 
     private fun serveIndexPage(): Response {
@@ -123,6 +139,15 @@ class MjpegHttpServer(
     }
 
     private fun serveMjpegStream(): Response {
+        if (activeViewers.get() >= MAX_CONCURRENT_VIEWERS) {
+            return newFixedLengthResponse(
+                Response.Status.SERVICE_UNAVAILABLE,
+                MIME_PLAINTEXT,
+                "Muitos visualizadores conectados no momento"
+            )
+        }
+        activeViewers.incrementAndGet()
+
         val pipedOutput = PipedOutputStream()
         val pipedInput = PipedInputStream(pipedOutput, PIPE_BUFFER_SIZE)
         val running = AtomicBoolean(true)
@@ -146,6 +171,7 @@ class MjpegHttpServer(
                 // Cliente desconectou ou pipe fechado; encerra a thread normalmente.
             } finally {
                 running.set(false)
+                activeViewers.decrementAndGet()
                 try {
                     pipedOutput.close()
                 } catch (e: Exception) {
